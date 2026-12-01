@@ -6,14 +6,22 @@ import { InternetInvoicePrintTemplate } from "./InternetBillingTemplate.jsx"
 const SUB_STATUSES = ["Active", "Suspended", "Disconnected"]
 const INV_STATUSES = ["Unpaid", "Partial", "Paid", "Void"]
 const PAY_METHODS = ["Cash", "Bank Transfer", "Cheque", "GCash"]
+const CYCLES = [
+  { v: 1, label: "Monthly" },
+  { v: 3, label: "Quarterly" },
+  { v: 6, label: "Semi-Annual" },
+  { v: 12, label: "Annual" },
+]
+const cycleName = (n) => CYCLES.find(c => c.v === Number(n))?.label ?? "Monthly"
 
 const emptyPlan = { name: "", speed_mbps: "", monthly_price: "", description: "", is_active: true }
 const emptySub = {
-  client_id: "", plan_id: "", quantity: 1, custom_rate: "", installation_date: "", due_day: 5,
+  client_id: "", plan_id: "", quantity: 1, billing_cycle_months: 1, first_bill_month: "", custom_rate: "", installation_date: "", due_day: 5,
   service_address: "", contact_no: "", pppoe_username: "", onu_serial: "",
   status: "Active", remarks: ""
 }
 const emptyPay = { amount: "", payment_date: "", method: "Cash", reference_no: "" }
+const emptyAdj = { itemQty: {}, other_charges: "", other_charges_note: "", discount: "", remarks: "" }
 
 const monthNow = () => {
   const d = new Date()
@@ -26,6 +34,13 @@ const todayStr = () => {
 const fmt = (n) => `₱${Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const fmtDay = (d) => d ? new Date(String(d).split("T")[0] + "T00:00:00").toLocaleDateString("en-PH") : "—"
 const invNo = (n) => `INV-${String(n).padStart(6, "0")}`
+
+// invoice line-item helpers (one invoice per client, one line per plan)
+const itemAmt = (it) => (Number(it.monthly_rate) || 0) * (it.quantity ?? 1) * (it.cycle_months ?? 1)
+const itemLabel = (it) =>
+  `${it.plan_name}${it.speed_mbps ? ` · ${it.speed_mbps} Mbps` : ""}${it.quantity > 1 ? ` × ${it.quantity}` : ""}`
+const accNos = (i) =>
+  [...new Set((i.internet_invoice_items ?? []).map(x => x.internet_subscribers?.account_no).filter(Boolean))].join(", ")
 
 // ─── SEARCHABLE DROPDOWN ──────────────────────────────────────────────────────
 function SearchSelect({ options, value, onChange, placeholder, error }) {
@@ -125,7 +140,7 @@ export default function InternetBilling() {
   const [selected, setSelected] = useState(null)       // invoice
   const [payments, setPayments] = useState([])
   const [payForm, setPayForm] = useState(emptyPay)
-  const [adj, setAdj] = useState({ quantity: 1, other_charges: "", other_charges_note: "", discount: "", remarks: "" })
+  const [adj, setAdj] = useState(emptyAdj)
 
   const hasFetched = useRef(false)
   useEffect(() => {
@@ -155,11 +170,16 @@ export default function InternetBilling() {
   const fetchInvoices = async () => {
     const { data, error } = await supabase
       .from("internet_invoices")
-      .select("*, internet_subscribers(id, account_no, service_address, contact_no, pppoe_username, status, clients(id, full_name))")
+      .select("*, clients(id, full_name), internet_invoice_items(*, internet_subscribers(id, account_no, service_address, contact_no, pppoe_username))")
       .order("invoice_no", { ascending: false })
     if (error) { showToast("Load invoices failed: " + error.message, "error"); return [] }
-    setInvoices(data ?? [])
-    return data ?? []
+    // keep line items in a stable order
+    const list = (data ?? []).map(inv => ({
+      ...inv,
+      internet_invoice_items: [...(inv.internet_invoice_items ?? [])].sort((a, b) => a.id - b.id),
+    }))
+    setInvoices(list)
+    return list
   }
 
   const fetchAll = async () => {
@@ -234,7 +254,9 @@ export default function InternetBilling() {
     setSubEditId(s?.id ?? null)
     setSubErrors({})
     setSubForm(s ? {
-      client_id: s.client_id ?? "", plan_id: s.plan_id ?? "", quantity: s.quantity ?? 1, custom_rate: s.custom_rate ?? "",
+      client_id: s.client_id ?? "", plan_id: s.plan_id ?? "", quantity: s.quantity ?? 1, billing_cycle_months: s.billing_cycle_months ?? 1,
+      first_bill_month: s.first_bill_month ? String(s.first_bill_month).slice(0, 7) : "",
+      custom_rate: s.custom_rate ?? "",
       installation_date: s.installation_date ? String(s.installation_date).split("T")[0] : "",
       due_day: s.due_day ?? 5, service_address: s.service_address ?? "", contact_no: s.contact_no ?? "",
       pppoe_username: s.pppoe_username ?? "", onu_serial: s.onu_serial ?? "",
@@ -256,6 +278,8 @@ export default function InternetBilling() {
       client_id: Number(subForm.client_id),
       plan_id: Number(subForm.plan_id),
       quantity: Math.max(1, Math.floor(Number(subForm.quantity) || 1)),
+      billing_cycle_months: Number(subForm.billing_cycle_months) || 1,
+      first_bill_month: Number(subForm.billing_cycle_months) > 1 && subForm.first_bill_month ? `${subForm.first_bill_month}-01` : null,
       custom_rate: subForm.custom_rate !== "" ? Number(subForm.custom_rate) : null,
       installation_date: subForm.installation_date || null,
       due_day: dd,
@@ -277,7 +301,7 @@ export default function InternetBilling() {
   }
 
   const deleteSub = async (s) => {
-    if (!window.confirm(`Delete ${s.clients?.full_name}? All of their invoices and payments will be deleted too.`)) return
+    if (!window.confirm(`Delete ${s.clients?.full_name}'s subscription (Account ${s.account_no})? Its lines will be removed from invoices. Invoices left empty and unpaid are deleted too.`)) return
     const { error } = await supabase.from("internet_subscribers").delete().eq("id", s.id)
     if (error) showToast("Delete failed: " + error.message, "error")
     else { showToast("Subscriber deleted."); fetchSubs(); fetchInvoices() }
@@ -286,12 +310,12 @@ export default function InternetBilling() {
   // ─── INVOICES ────────────────────────────────────────────────────────────
   const generateInvoices = async () => {
     if (!month) { showToast("Pick a month first.", "error"); return }
-    if (!window.confirm(`Generate invoices for ${month} for all Active subscribers? Existing invoices are skipped.`)) return
+    if (!window.confirm(`Generate invoices for ${month}? One invoice is made per client, with a line for each of their plans. Monthly plans are always billed; quarterly / semi-annual / annual plans only if ${month} is the start of their cycle. Plans already invoiced are skipped.`)) return
     setBusy(true)
     const { data, error } = await supabase.rpc("generate_internet_invoices", { p_period: `${month}-01` })
     setBusy(false)
     if (error) { showToast("Generate failed: " + error.message, "error"); return }
-    showToast(`${data ?? 0} invoice(s) generated for ${month}.`)
+    showToast(`${data ?? 0} new invoice(s) generated for ${month}.`)
     fetchInvoices()
   }
 
@@ -299,7 +323,7 @@ export default function InternetBilling() {
     setSelected(inv)
     setPayForm(emptyPay)
     setAdj({
-      quantity: inv.quantity ?? 1,
+      itemQty: Object.fromEntries((inv.internet_invoice_items ?? []).map(it => [it.id, it.quantity ?? 1])),
       other_charges: inv.other_charges > 0 ? inv.other_charges : "",
       other_charges_note: inv.other_charges_note ?? "",
       discount: inv.discount > 0 ? inv.discount : "",
@@ -316,8 +340,14 @@ export default function InternetBilling() {
   }
 
   const saveAdjustments = async () => {
+    for (const it of selected.internet_invoice_items ?? []) {
+      const q = Math.max(1, Math.floor(Number(adj.itemQty[it.id]) || 1))
+      if (q !== it.quantity) {
+        const { error } = await supabase.from("internet_invoice_items").update({ quantity: q }).eq("id", it.id)
+        if (error) { showToast("Save failed: " + error.message, "error"); return }
+      }
+    }
     const { error } = await supabase.from("internet_invoices").update({
-      quantity: Math.max(1, Math.floor(Number(adj.quantity) || 1)),
       other_charges: adj.other_charges !== "" ? Number(adj.other_charges) : 0,
       other_charges_note: adj.other_charges_note || null,
       discount: adj.discount !== "" ? Number(adj.discount) : 0,
@@ -366,10 +396,10 @@ export default function InternetBilling() {
     fetchInvoices()
   }
 
-  // sum of balances on earlier, unsettled invoices of the same subscriber
+  // sum of balances on earlier, unsettled invoices of the same client
   const previousBalanceFor = (inv) =>
     invoices
-      .filter(i => i.subscriber_id === inv.subscriber_id
+      .filter(i => i.client_id === inv.client_id
         && i.period_start < inv.period_start
         && i.status !== "Paid" && i.status !== "Void")
       .reduce((s, i) => s + (Number(i.balance) || 0), 0)
@@ -459,9 +489,9 @@ export default function InternetBilling() {
 
   const filteredInvoices = invoices.filter(i => {
     const s = search.toLowerCase()
-    const name = i.internet_subscribers?.clients?.full_name ?? ""
-    const acc = String(i.internet_subscribers?.account_no ?? "")
-    const match = !s || name.toLowerCase().includes(s) || acc.includes(s) || invNo(i.invoice_no).toLowerCase().includes(s)
+    const name = i.clients?.full_name ?? ""
+    const acc = accNos(i)
+    const match = !s || name.toLowerCase().includes(s) || acc.toLowerCase().includes(s) || invNo(i.invoice_no).toLowerCase().includes(s)
     const matchMonth = !month || String(i.period_start).startsWith(month)
     const matchStatus = invStatus === "all" || i.status === invStatus
     return match && matchMonth && matchStatus
@@ -488,6 +518,7 @@ export default function InternetBilling() {
   const formPlan = plans.find(p => String(p.id) === String(subForm.plan_id))
   const effectiveRate = subForm.custom_rate !== "" ? Number(subForm.custom_rate) : Number(formPlan?.monthly_price || 0)
   const subQty = Math.max(1, Math.floor(Number(subForm.quantity) || 1))
+  const subCycle = Number(subForm.billing_cycle_months) || 1
 
   // ─── RENDER ──────────────────────────────────────────────────────────────
   return (
@@ -561,7 +592,7 @@ export default function InternetBilling() {
         .btn-add-line{padding:7px 14px;background:#f0fdf4;border:1px dashed #86efac;border-radius:8px;color:#15803d;font-size:13px;font-weight:600;cursor:pointer;width:100%;margin-top:10px}
         .btn-add-line:hover{background:#dcfce7}
         .detail-section-title{font-size:10px;font-weight:800;color:#b30000;text-transform:uppercase;letter-spacing:1px;margin:18px 0 8px}
-        .detail-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f9fafb;font-size:13px}
+        .detail-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #f9fafb;font-size:13px}
         .detail-row:last-child{border-bottom:none}
         .detail-label{color:#6b7280;font-weight:600}
         .detail-val{color:#111827;font-weight:500;text-align:right}
@@ -636,7 +667,7 @@ export default function InternetBilling() {
               <table>
                 <thead>
                   <tr>
-                    <th>Invoice</th><th>Acct</th><th>Subscriber</th><th>Plan</th><th>Period</th>
+                    <th>Invoice</th><th>Acct</th><th>Client</th><th>Plans</th><th>Period</th>
                     <th>Due</th><th style={{ textAlign: "right" }}>Amount</th>
                     <th style={{ textAlign: "right" }}>Balance</th><th>Status</th>
                   </tr>
@@ -650,13 +681,18 @@ export default function InternetBilling() {
                     <tr className="empty-row"><td colSpan={9}>No invoices found. Pick a month and click “Generate Invoices”.</td></tr>
                   ) : filteredInvoices.map(i => {
                     const st = invStyle(i.status)
+                    const sameMonth = String(i.period_end).slice(0, 7) === String(i.period_start).slice(0, 7)
                     return (
                       <tr key={i.id} onClick={() => openInvoice(i)}>
                         <td><span className="dr-chip">{invNo(i.invoice_no)}</span></td>
-                        <td style={{ color: "#6b7280", fontFamily: "monospace" }}>{i.internet_subscribers?.account_no}</td>
-                        <td><strong>{i.internet_subscribers?.clients?.full_name || "—"}</strong></td>
-                        <td style={{ fontSize: 12, color: "#6b7280" }}>{i.plan_name}{i.speed_mbps ? ` · ${i.speed_mbps} Mbps` : ""}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</td>
-                        <td style={{ fontSize: 12, color: "#6b7280" }}>{String(i.period_start).slice(0, 7)}</td>
+                        <td style={{ color: "#6b7280", fontFamily: "monospace" }}>{accNos(i)}</td>
+                        <td><strong>{i.clients?.full_name || "—"}</strong></td>
+                        <td style={{ fontSize: 12, color: "#6b7280" }}>
+                          {(i.internet_invoice_items ?? []).map(it => <div key={it.id}>{itemLabel(it)}</div>)}
+                        </td>
+                        <td style={{ fontSize: 12, color: "#6b7280" }}>
+                          {String(i.period_start).slice(0, 7)}{!sameMonth ? ` → ${String(i.period_end).slice(0, 7)}` : ""}
+                        </td>
                         <td style={{ fontSize: 12, color: isOverdue(i) ? "#b91c1c" : "#6b7280", fontWeight: isOverdue(i) ? 700 : 400 }}>
                           {fmtDay(i.due_date)}{isOverdue(i) ? " ⚠" : ""}
                         </td>
@@ -697,6 +733,7 @@ export default function InternetBilling() {
                   const st = subStyle(s.status)
                   const rate = s.custom_rate ?? s.internet_plans?.monthly_price
                   const qty = s.quantity ?? 1
+                  const cyc = s.billing_cycle_months ?? 1
                   return (
                     <tr key={s.id} onClick={() => openSub(s)}>
                       <td style={{ fontFamily: "monospace", color: "#6b7280" }}>{s.account_no}</td>
@@ -706,7 +743,8 @@ export default function InternetBilling() {
                       </td>
                       <td style={{ fontSize: 12 }}>{s.internet_plans?.name}{s.internet_plans?.speed_mbps ? ` · ${s.internet_plans.speed_mbps} Mbps` : ""}</td>
                       <td style={{ textAlign: "right" }}>
-                        {fmt(Number(rate || 0) * qty)}
+                        {fmt(Number(rate || 0) * qty * cyc)}
+                        <span style={{ marginLeft: 6, fontSize: 10, color: cyc > 1 ? "#1d4ed8" : "#9ca3af", fontWeight: 700 }}>/ {cycleName(cyc)}</span>
                         {qty > 1 && <span style={{ marginLeft: 6, fontSize: 10, color: "#6b7280", fontWeight: 700 }}>{qty} × {fmt(rate)}</span>}
                         {s.custom_rate != null && <span style={{ marginLeft: 6, fontSize: 10, color: "#6d28d9", fontWeight: 700 }}>CUSTOM</span>}
                       </td>
@@ -816,7 +854,7 @@ export default function InternetBilling() {
         <div className="overlay">
           <div className="modal">
             <h3>{subEditId ? "✏️ Edit Subscriber" : "➕ New Subscriber"}</h3>
-            <div className="modal-sub">Account and service details</div>
+            <div className="modal-sub">Account and service details. A client can have several plans — they are billed on one invoice.</div>
 
             <div className="form-grid">
               <div className="form-group">
@@ -846,7 +884,8 @@ export default function InternetBilling() {
               <div className="form-group">
                 {formPlan && (
                   <span className="rate-preview">
-                    Monthly bill: {fmt(effectiveRate * subQty)}{subQty > 1 ? ` (${subQty} × ${fmt(effectiveRate)})` : ""}
+                    {cycleName(subCycle)} bill: {fmt(effectiveRate * subQty * subCycle)}
+                    {(subQty > 1 || subCycle > 1) ? ` (${subQty} × ${fmt(effectiveRate)}${subCycle > 1 ? ` × ${subCycle} mo` : ""})` : ""}
                   </span>
                 )}
               </div>
@@ -873,6 +912,24 @@ export default function InternetBilling() {
                   {SUB_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
                 <span className="hint">Only Active subscribers get monthly invoices.</span>
+              </div>
+              <div className="form-group">
+                <label>Billing Cycle</label>
+                <select className="form-input" value={subForm.billing_cycle_months}
+                  onChange={e => setSubForm(f => ({ ...f, billing_cycle_months: Number(e.target.value) }))}>
+                  {CYCLES.map(c => <option key={c.v} value={c.v}>{c.label}</option>)}
+                </select>
+                <span className="hint">How often this subscriber pays.</span>
+              </div>
+              <div className="form-group">
+                {subCycle > 1 && (
+                  <>
+                    <label>First Billing Month</label>
+                    <input type="month" className="form-input" value={subForm.first_bill_month}
+                      onChange={e => setSubForm(f => ({ ...f, first_bill_month: e.target.value }))} />
+                    <span className="hint">Invoices repeat every {subCycle} months from here. Blank = installation date.</span>
+                  </>
+                )}
               </div>
               <div className="form-group form-full">
                 <label>Service Address</label>
@@ -908,36 +965,51 @@ export default function InternetBilling() {
       {/* ── INVOICE DETAIL MODAL ── */}
       {selected && (() => {
         const st = invStyle(selected.status)
-        const sub = selected.internet_subscribers
+        const items = selected.internet_invoice_items ?? []
         const prevBal = previousBalanceFor(selected)
         const isVoid = selected.status === "Void"
         return (
           <div className="overlay">
             <div className="modal">
               <h3>🧾 {invNo(selected.invoice_no)}</h3>
-              <div className="modal-sub">{sub?.clients?.full_name} · Account {sub?.account_no}</div>
+              <div className="modal-sub">{selected.clients?.full_name} · Account {accNos(selected) || "—"}</div>
 
               <div className="detail-row"><span className="detail-label">Status</span>
                 <span className="detail-val"><span className="badge" style={{ background: st.bg, color: st.color }}>{selected.status}</span>
                   {isOverdue(selected) && <span style={{ marginLeft: 8, color: "#b91c1c", fontWeight: 700, fontSize: 11 }}>OVERDUE</span>}
                 </span>
               </div>
-              <div className="detail-row"><span className="detail-label">Plan</span>
-                <span className="detail-val">{selected.plan_name}{selected.speed_mbps ? ` · ${selected.speed_mbps} Mbps` : ""}</span></div>
               <div className="detail-row"><span className="detail-label">Period</span>
                 <span className="detail-val">{fmtDay(selected.period_start)} – {fmtDay(selected.period_end)}</span></div>
               <div className="detail-row"><span className="detail-label">Due Date</span>
                 <span className="detail-val">{fmtDay(selected.due_date)}</span></div>
 
+              {/* plans on this invoice */}
+              <div className="detail-section-title">📶 Plans on this invoice</div>
+              {items.length === 0 ? (
+                <div style={{ fontSize: 12, color: "#9ca3af" }}>No plan lines on this invoice.</div>
+              ) : items.map(it => (
+                <div className="detail-row" key={it.id}>
+                  <span className="detail-label">
+                    {it.plan_name}{it.speed_mbps ? ` · ${it.speed_mbps} Mbps` : ""}
+                    <div style={{ fontSize: 11, fontWeight: 400, color: "#9ca3af" }}>
+                      Acct {it.internet_subscribers?.account_no ?? "—"} · {cycleName(it.cycle_months)} · {fmtDay(it.period_start)} – {fmtDay(it.period_end)}
+                    </div>
+                  </span>
+                  <span className="detail-val" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 11, color: "#6b7280" }}>Qty</span>
+                    <input type="number" min="1" step="1" className="form-input" style={{ width: 64, padding: "4px 8px", background: "white" }}
+                      value={adj.itemQty[it.id] ?? it.quantity}
+                      onChange={e => setAdj(a => ({ ...a, itemQty: { ...a.itemQty, [it.id]: e.target.value } }))} />
+                    <strong>{fmt(itemAmt(it))}</strong>
+                  </span>
+                </div>
+              ))}
+
               {/* charges */}
               <div className="detail-section-title">Charges & Adjustments</div>
               <div className="adj-box">
                 <div className="form-grid">
-                  <div className="form-group">
-                    <label>Quantity</label>
-                    <input type="number" min="1" step="1" className="form-input" style={{ background: "white" }}
-                      value={adj.quantity} onChange={e => setAdj(a => ({ ...a, quantity: e.target.value }))} />
-                  </div>
                   <div className="form-group">
                     <label>Other Charges (₱)</label>
                     <input type="number" min="0" className="form-input" placeholder="0.00" style={{ background: "white" }}
@@ -999,7 +1071,12 @@ export default function InternetBilling() {
 
               {/* totals */}
               <div className="detail-totals">
-                <div className="detail-total-row"><span>📶 Monthly Service{(selected.quantity ?? 1) > 1 ? ` (${selected.quantity} × ${fmt(selected.monthly_rate)})` : ""}</span><span>{fmt(Number(selected.monthly_rate) * (selected.quantity ?? 1))}</span></div>
+                {items.map(it => (
+                  <div className="detail-total-row" key={it.id}>
+                    <span>📶 {it.plan_name}{(it.quantity > 1 || it.cycle_months > 1) ? ` (${it.quantity} × ${fmt(it.monthly_rate)}${it.cycle_months > 1 ? ` × ${it.cycle_months} mo` : ""})` : ""}</span>
+                    <span>{fmt(itemAmt(it))}</span>
+                  </div>
+                ))}
                 {Number(selected.other_charges) > 0 && (
                   <div className="detail-total-row extra"><span>➕ Other Charges</span><span>+ {fmt(selected.other_charges)}</span></div>
                 )}

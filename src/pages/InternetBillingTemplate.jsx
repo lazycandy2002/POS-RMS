@@ -1,6 +1,7 @@
 // ─── INTERNET INVOICE PRINT TEMPLATE ──────────────────────────────────────────
 // A4 portrait. Uses the same .rms-page class as the quotation template so the
 // "Save as PNG" routine works unchanged.
+// One invoice per client: each plan / subscriber account is its own row.
 
 export function InternetInvoicePrintTemplate({
   invoice,
@@ -21,12 +22,32 @@ export function InternetInvoicePrintTemplate({
         })
       : "\u2014"
 
-  const sub = invoice?.internet_subscribers
-  const client = sub?.clients
+  const client = invoice?.clients
+  // plan lines: accept array/object, and fall back to legacy single-plan invoices
+  const rawItems = invoice?.internet_invoice_items
+  const fetchedItems = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : []
+  const legacyItem = invoice?.plan_name
+    ? {
+        id: "legacy",
+        plan_name: invoice.plan_name,
+        speed_mbps: invoice.speed_mbps,
+        monthly_rate: invoice.monthly_rate,
+        quantity: invoice.quantity,
+        cycle_months: invoice.cycle_months,
+        period_start: invoice.period_start,
+        period_end: invoice.period_end,
+        internet_subscribers: invoice.internet_subscribers,
+      }
+    : null
+  const items = fetchedItems.length ? fetchedItems : legacyItem ? [legacyItem] : []
+  const subs = items.map(i => i.internet_subscribers).filter(Boolean)
 
-  const monthlyRate = Number(invoice?.monthly_rate) || 0
-  const qty = Math.max(1, Number(invoice?.quantity) || 1)
-  const serviceAmount = monthlyRate * qty
+  const cycleOf = (m) => m === 1 ? "Monthly" : m === 3 ? "Quarterly" : m === 6 ? "Semi-annual" : "Annual"
+  const lineAmt = (it) =>
+    (Number(it.monthly_rate) || 0) * Math.max(1, Number(it.quantity) || 1) * Math.max(1, Number(it.cycle_months) || 1)
+  const pad = (n) => String(n).padStart(2, "0")
+
+  const serviceAmount = items.reduce((s, it) => s + lineAmt(it), 0)
   const otherCharges = Number(invoice?.other_charges) || 0
   const discount = Number(invoice?.discount) || 0
   const currentCharges = serviceAmount + otherCharges - discount
@@ -41,7 +62,13 @@ export function InternetInvoicePrintTemplate({
     : "\u2014"
 
   const invNo = invoice?.invoice_no ? `INV-${String(invoice.invoice_no).padStart(6, "0")}` : "\u2014"
-  const accNo = sub?.account_no ? String(sub.account_no) : "\u2014"
+  const accNo = [...new Set(subs.map(s => s.account_no).filter(Boolean))].join(", ") || "\u2014"
+  const address = subs.find(s => s.service_address)?.service_address
+  const contact = subs.find(s => s.contact_no)?.contact_no
+
+  // number the extra rows after the plan rows
+  const otherNo = pad(items.length + 1)
+  const discountNo = pad(items.length + 1 + (otherCharges > 0 ? 1 : 0))
 
   return (
     <>
@@ -187,11 +214,11 @@ export function InternetInvoicePrintTemplate({
               </div>
               <div>
                 <div className="left-field-label">Service Address</div>
-                <div className="left-field-value muted">{sub?.address || sub?.service_address || "\u2014"}</div>
+                <div className="left-field-value muted">{address || "\u2014"}</div>
               </div>
               <div>
                 <div className="left-field-label">Contact No.</div>
-                <div className="left-field-value muted">{sub?.contact_no || "\u2014"}</div>
+                <div className="left-field-value muted">{contact || "\u2014"}</div>
               </div>
             </div>
 
@@ -235,23 +262,37 @@ export function InternetInvoicePrintTemplate({
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td className="center" style={{ color: "#999" }}>01</td>
-                <td>
-                  <div className="item-name">
-                    Internet Service {"\u2014"} {invoice?.plan_name || "Plan"}
-                    {invoice?.speed_mbps ? ` (${invoice.speed_mbps} Mbps)` : ""}
-                  </div>
-                  <div className="item-desc">Monthly subscription{qty > 1 ? ` (${qty} connections)` : ""} for {periodLabel}</div>
-                  {sub?.pppoe_username && <div className="item-desc">Username: {sub.pppoe_username}</div>}
-                </td>
-                <td className="center">{qty}</td>
-                <td className="right">{fmt(monthlyRate)}</td>
-                <td className="right" style={{ fontWeight: 700 }}>{fmt(serviceAmount)}</td>
-              </tr>
+              {items.map((it, idx) => {
+                const m = Math.max(1, Number(it.cycle_months) || 1)
+                const q = Math.max(1, Number(it.quantity) || 1)
+                const r = Number(it.monthly_rate) || 0
+                const s = it.internet_subscribers
+                return (
+                  <tr key={it.id ?? idx}>
+                    <td className="center" style={{ color: "#999" }}>{pad(idx + 1)}</td>
+                    <td>
+                      <div className="item-name">
+                        Internet Service {"\u2014"} {it.plan_name || "Plan"}
+                        {it.speed_mbps ? ` (${it.speed_mbps} Mbps)` : ""}
+                      </div>
+                      <div className="item-desc">
+                        {cycleOf(m)} subscription{m > 1 ? ` (${m} months × ${fmt(r)})` : ""}{q > 1 ? ` · ${q} connections` : ""} for {fmtDate(it.period_start)} {"\u2013"} {fmtDate(it.period_end)}
+                      </div>
+                      {s?.account_no && (
+                        <div className="item-desc">
+                          Account: {s.account_no}{s.pppoe_username ? ` · Username: ${s.pppoe_username}` : ""}
+                        </div>
+                      )}
+                    </td>
+                    <td className="center">{q}</td>
+                    <td className="right">{fmt(r * m)}</td>
+                    <td className="right" style={{ fontWeight: 700 }}>{fmt(lineAmt(it))}</td>
+                  </tr>
+                )
+              })}
               {otherCharges > 0 && (
                 <tr>
-                  <td className="center" style={{ color: "#999" }}>02</td>
+                  <td className="center" style={{ color: "#999" }}>{otherNo}</td>
                   <td>
                     <div className="item-name">Other Charges</div>
                     {invoice?.other_charges_note && <div className="item-desc">{invoice.other_charges_note}</div>}
@@ -263,7 +304,7 @@ export function InternetInvoicePrintTemplate({
               )}
               {discount > 0 && (
                 <tr>
-                  <td className="center" style={{ color: "#999" }}>{otherCharges > 0 ? "03" : "02"}</td>
+                  <td className="center" style={{ color: "#999" }}>{discountNo}</td>
                   <td><div className="item-name">Discount</div></td>
                   <td className="center">1</td>
                   <td className="right">{"\u2212"} {fmt(discount)}</td>
