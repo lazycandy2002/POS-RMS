@@ -1,256 +1,155 @@
-// ─── QUOTATION PRINT TEMPLATE ─────────────────────────────────────────────────
-// A4 format: 210mm × 297mm (794px × 1123px at 96dpi screen / true A4 on print)
+// ─── INTERNET INVOICE PRINT TEMPLATE ──────────────────────────────────────────
+// A4 portrait. Uses the same .rms-page class as the quotation template so the
+// "Save as PNG" routine works unchanged.
 
-export function QuotationPrintTemplate({ quotation, lines, logoSrc = "" }) {
+export function InternetInvoicePrintTemplate({
+  invoice,
+  payments = [],
+  previousBalance = 0,
+  logoSrc = "",
+}) {
   const fmt = (n) =>
     n != null
       ? `\u20b1${Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
       : "\u2014"
 
-  const isBilling = quotation?.status === "Delivered" || quotation?.status === "Approved"
+  // date-only values: avoid timezone shifts
+  const fmtDate = (d) =>
+    d
+      ? new Date(String(d).split("T")[0] + "T00:00:00").toLocaleDateString("en-PH", {
+          year: "numeric", month: "long", day: "numeric",
+        })
+      : "\u2014"
 
-  const materialsTotal = lines.reduce((sum, it) => sum + (Number(it.price) * Number(it.quantity) || 0), 0)
-  const electricalMaterials = Number(quotation?.electrical_materials) || 0
-  const laborCharge = Number(quotation?.labor_charge) || 0
-  const discount = Number(quotation?.discount) || 0
-  const grandTotal = materialsTotal + electricalMaterials + laborCharge - discount
-  const dp1 = Number(quotation?.downpayment_amount) || 0
-  const dp2 = Number(quotation?.downpayment_2_amount) || 0
-  const dp3 = Number(quotation?.downpayment_3_amount) || 0
-  const downpayment = dp1 + dp2 + dp3
-  const balance = grandTotal - downpayment
-  const dpEntries = [
-    { n: 1, amt: dp1, date: quotation?.downpayment_date },
-    { n: 2, amt: dp2, date: quotation?.downpayment_2_date },
-    { n: 3, amt: dp3, date: quotation?.downpayment_3_date },
-  ].filter(d => d.amt > 0)
+  const sub = invoice?.internet_subscribers
+  const client = sub?.clients
 
-  const validUntil = quotation?.created_at
-    ? (() => {
-      const d = new Date(quotation.created_at)
-      d.setDate(d.getDate() + 7)
-      return d.toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric" })
-    })()
+  const monthlyRate = Number(invoice?.monthly_rate) || 0
+  const qty = Math.max(1, Number(invoice?.quantity) || 1)
+  const serviceAmount = monthlyRate * qty
+  const otherCharges = Number(invoice?.other_charges) || 0
+  const discount = Number(invoice?.discount) || 0
+  const currentCharges = serviceAmount + otherCharges - discount
+  const paid = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0)
+  const invoiceBalance = currentCharges - paid
+  const totalDue = invoiceBalance + (Number(previousBalance) || 0)
+  const isPaid = invoice?.status === "Paid"
+  const isVoid = invoice?.status === "Void"
+
+  const periodLabel = invoice
+    ? `${fmtDate(invoice.period_start)} \u2013 ${fmtDate(invoice.period_end)}`
     : "\u2014"
 
-  const dateFormatted = quotation?.created_at
-    ? new Date(quotation.created_at).toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric" })
-    : "\u2014"
+  const invNo = invoice?.invoice_no ? `INV-${String(invoice.invoice_no).padStart(6, "0")}` : "\u2014"
+  const accNo = sub?.account_no ? String(sub.account_no) : "\u2014"
 
   return (
     <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
-        *, *::before, *::after {
-          box-sizing: border-box;
-          margin: 0;
-          padding: 0;
-        }
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
         .rms-print-wrapper {
-          background: #d1d5db;
-          min-height: 100vh;
-          display: flex;
-          justify-content: center;
-          align-items: flex-start;
-          padding: 32px 16px;
+          background: #d1d5db; min-height: 100vh; display: flex;
+          justify-content: center; align-items: flex-start; padding: 32px 16px;
         }
-
         .rms-page {
           font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
-          background: #ffffff;
-          color: #000000;
-          width: 210mm;
-          min-height: 297mm;
-          padding: 12mm 15mm 12mm 15mm;
-          margin: 0 auto;
-          font-size: 10pt;
-          line-height: 1.4;
-          display: flex;
-          flex-direction: column;
-          box-shadow: 0 4px 40px rgba(0, 0, 0, 0.22);
+          background: #ffffff; color: #000000;
+          width: 210mm; min-height: 297mm;
+          padding: 12mm 15mm; margin: 0 auto;
+          font-size: 10pt; line-height: 1.4;
+          display: flex; flex-direction: column;
+          position: relative;
+          box-shadow: 0 4px 40px rgba(0,0,0,0.22);
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
-          color-adjust: exact !important;
         }
-
         @media print {
           @page { size: A4 portrait; margin: 0; }
           html, body { margin: 0; padding: 0; background: #ffffff; }
-          .rms-print-wrapper {
-            background: #ffffff !important;
-            padding: 0 !important;
-            min-height: unset;
-          }
-          .rms-page {
-            width: 210mm !important;
-            min-height: 297mm !important;
-            padding: 12mm 15mm !important;
-            box-shadow: none !important;
-            margin: 0 !important;
-          }
-          .rms-no-print { display: none !important; }
+          .rms-print-wrapper { background: #ffffff !important; padding: 0 !important; min-height: unset; }
+          .rms-page { width: 210mm !important; min-height: 297mm !important; padding: 12mm 15mm !important; box-shadow: none !important; margin: 0 !important; }
         }
 
-        .q-letterhead {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          padding-bottom: 8pt;
-          border-bottom: 2px solid #000000;
-          margin-bottom: 5pt;
-        }
+        .q-letterhead { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 8pt; border-bottom: 2px solid #000; margin-bottom: 5pt; }
         .q-logo-area { display: flex; align-items: center; gap: 10pt; }
-        .q-logo-img {
-          width: 64pt;
-          height: 64pt;
-          object-fit: contain;
-          display: block;
-          flex-shrink: 0;
-        }
-        .q-company-name {
-          font-size: 10pt; font-weight: 800; color: #000000;
-          letter-spacing: 0.5pt; line-height: 1.1;
-        }
-        .q-company-address { font-size: 7pt; color: #333333; margin-top: 2pt; line-height: 1.6; }
-        .q-company-contact { text-align: right; font-size: 7pt; color: #333333; line-height: 1.7; }
+        .q-logo-img { width: 64pt; height: 64pt; object-fit: contain; display: block; flex-shrink: 0; }
+        .q-company-name { font-size: 10pt; font-weight: 800; letter-spacing: 0.5pt; line-height: 1.1; }
+        .q-company-address { font-size: 7pt; color: #333; margin-top: 2pt; line-height: 1.6; }
+        .q-company-contact { text-align: right; font-size: 7pt; color: #333; line-height: 1.7; }
 
         .q-title-row { text-align: center; margin: 12pt 0 10pt; }
-        .q-title {
-          font-size: 17pt; font-weight: 900; color: #000000;
-          text-decoration: underline; text-transform: uppercase; letter-spacing: 4pt;
-        }
+        .q-title { font-size: 15pt; font-weight: 900; text-decoration: underline; text-transform: uppercase; letter-spacing: 3pt; }
 
-        .rms-meta-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: stretch;
-          gap: 12pt;
-          margin-bottom: 12pt;
-        }
+        .rms-meta-row { display: flex; justify-content: space-between; align-items: stretch; gap: 12pt; margin-bottom: 12pt; }
+        .rms-left-box-wrap { flex: 1; display: flex; flex-direction: column; gap: 6pt; justify-content: center; }
+        .left-field-label { font-size: 7pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5pt; color: #555; margin-bottom: 1pt; }
+        .left-field-value { font-size: 9pt; font-weight: 600; line-height: 1.4; }
+        .left-field-value.customer-val { font-weight: 800; font-size: 10pt; }
+        .left-field-value.muted { font-weight: 400; font-size: 8pt; color: #333; }
 
-        .rms-left-box-wrap {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 6pt;
-          justify-content: center;
-        }
-        .left-field-label {
-          font-size: 7pt;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.5pt;
-          color: #555555;
-          margin-bottom: 1pt;
-        }
-        .left-field-value {
-          font-size: 9pt;
-          font-weight: 600;
-          color: #000000;
-          line-height: 1.4;
-        }
-        .left-field-value.customer-val {
-          font-weight: 800;
-          font-size: 10pt;
-        }
-        .left-field-value.remarks-val {
-          font-weight: 400;
-          font-size: 8pt;
-          color: #333333;
-          white-space: pre-line;
-        }
-
-        .rms-meta-box-wrap {
-          width: 185pt;
-          flex-shrink: 0;
-        }
-        .rms-meta-box-title {
-          background-color: #f0f0f0 !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-          color: #000000 !important;
-          font-size: 7pt; font-weight: 800; text-transform: uppercase;
-          letter-spacing: 0.5pt; padding: 4pt 8pt; text-align: center;
-        }
-        .rms-meta-table { border-collapse: collapse; width: 100%; font-size: 8.5pt; }
-        .rms-meta-table td { padding: 4pt 8pt; border-bottom: 1px solid #e0e0e0; color: #000000; }
+        .rms-meta-box-wrap { width: 200pt; flex-shrink: 0; }
+        .rms-meta-table { border-collapse: collapse; width: 100%; font-size: 8.5pt; border: 1px solid #e0e0e0; }
+        .rms-meta-table td { padding: 4pt 8pt; border-bottom: 1px solid #e0e0e0; }
         .rms-meta-table tr:last-child td { border-bottom: none; }
         .meta-key {
-          font-weight: 700; text-transform: uppercase; font-size: 7pt; color: #000000;
-          background-color: #f8f8f8 !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-          white-space: nowrap; width: 60pt;
+          font-weight: 700; text-transform: uppercase; font-size: 7pt;
+          background-color: #f8f8f8 !important; white-space: nowrap; width: 62pt;
+          -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
         }
-        .meta-val { color: #000000; font-weight: 600; }
+        .meta-val { font-weight: 600; }
 
         .q-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
-        .q-table thead tr {
-          border-top: 1.5px solid #000000;
-          border-bottom: 1.5px solid #000000;
-        }
-        .q-table thead th {
-          padding: 5pt 6pt; text-align: left; font-weight: 700;
-          font-size: 7.5pt; color: #000000; text-decoration: underline;
-          border-right: 1px solid #cccccc;
-        }
+        .q-table thead tr { border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; }
+        .q-table thead th { padding: 5pt 6pt; text-align: left; font-weight: 700; font-size: 7.5pt; text-decoration: underline; border-right: 1px solid #ccc; }
         .q-table thead th:last-child { border-right: none; }
         .q-table thead th.center { text-align: center; }
-        .q-table thead th.right  { text-align: right; }
-
+        .q-table thead th.right { text-align: right; }
         .q-table tbody tr { border-bottom: 1px solid #e0e0e0; }
-        .q-table tbody tr:last-child { border-bottom: 1.5px solid #000000; }
-        .q-table tbody td {
-          padding: 4.5pt 6pt; color: #000000; vertical-align: top;
-          border-right: 1px solid #eeeeee;
-        }
+        .q-table tbody tr:last-child { border-bottom: 1.5px solid #000; }
+        .q-table tbody td { padding: 5pt 6pt; vertical-align: top; border-right: 1px solid #eee; }
         .q-table tbody td:last-child { border-right: none; }
         .q-table tbody td.center { text-align: center; vertical-align: middle; }
-        .q-table tbody td.right  { text-align: right;  vertical-align: middle; }
+        .q-table tbody td.right { text-align: right; vertical-align: middle; }
+        .q-table tbody tr.filler td { height: 18pt; border-bottom: 1px solid #eee; }
+        .item-name { font-weight: 600; font-size: 8.5pt; line-height: 1.3; }
+        .item-desc { font-size: 7pt; color: #555; margin-top: 1.5pt; line-height: 1.4; }
 
-        .q-table tbody tr.filler td {
-          height: 18pt; color: transparent; border-bottom: 1px solid #eeeeee;
+        .q-totals-wrap { display: flex; justify-content: flex-end; border-bottom: 1.5px solid #000; margin-bottom: 12pt; }
+        .q-totals-table { width: 215pt; border-collapse: collapse; font-size: 8.5pt; table-layout: fixed; }
+        .q-totals-table td { padding: 4pt 6pt; border-top: 1px solid #e0e0e0; }
+        .q-totals-table tr.grand td { font-weight: 800; font-size: 10pt; border-top: 1.5px solid #000; }
+        .q-totals-table tr.due td {
+          font-weight: 900; font-size: 11pt; border-top: 2px solid #000;
+          background-color: #f0f0f0 !important;
+          -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
         }
+        .q-totals-table td.right { text-align: right; width: 85pt; }
+        .q-totals-table td.label { font-weight: 700; width: 130pt; }
+        .q-totals-table td.label .sub { font-weight: 400; font-size: 7pt; color: #555; }
 
-        .item-num  { color: #999999; font-size: 7.5pt; text-align: center; vertical-align: middle !important; }
-        .item-code { font-weight: 600; font-size: 7.5pt; color: #000000; vertical-align: middle !important; }
-        .item-name { font-weight: 600; color: #000000; font-size: 8.5pt; line-height: 1.3; }
-        .item-desc {
-  font-size: 7pt;
-  font-weight: 400;
-  color: #555555;
-  margin-top: 1.5pt;
-  line-height: 1.4;
-  white-space: pre-line;
-}
+        .q-validity-section { font-size: 8.5pt; line-height: 1.8; margin-bottom: 4pt; }
 
-        .q-totals-wrap {
-          display: flex; justify-content: flex-end;
-          border-bottom: 1.5px solid #000000; margin-bottom: 12pt;
+        .q-signatory { display: flex; justify-content: space-between; margin-top: 14pt; padding-top: 5pt; font-size: 8.5pt; }
+        .q-sig-line { width: 160pt; border-bottom: 1px solid #000; height: 24pt; margin-top: 16pt; }
+        .q-sig-sub { font-size: 7.5pt; color: #333; }
+
+        .stamp {
+          position: absolute; top: 74mm; right: 22mm;
+          border: 3px solid #15803d; color: #15803d; border-radius: 6pt;
+          padding: 3pt 14pt; font-size: 20pt; font-weight: 900; letter-spacing: 4pt;
+          transform: rotate(-12deg); opacity: 0.7;
         }
-        .q-totals-table { width: 185pt; border-collapse: collapse; font-size: 8.5pt; table-layout: fixed; }
-        .q-totals-table td { padding: 4pt 6pt; color: #000000; border-top: 1px solid #e0e0e0; }
-        .q-totals-table tr.grand td { font-weight: 800; font-size: 10pt; border-top: 1.5px solid #000000; }
-        .q-totals-table td.right { text-align: right; width: 80pt; }
-        .q-totals-table td.label { font-weight: 700; width: 105pt; }
-
-        .q-section-label { font-weight: 700; font-size: 8.5pt; color: #000000; margin-bottom: 2pt; }
-        .q-notes-section { margin-bottom: 8pt; font-size: 8.5pt; }
-        .q-notes-section ol { padding-left: 16pt; line-height: 1.8; color: #000000; }
-        .q-validity-section { font-size: 8.5pt; line-height: 1.8; color: #000000; margin-bottom: 1pt; }
-
-        .q-signatory {
-          display: flex; justify-content: space-between;
-          margin-top: 10pt; padding-top: 5pt; font-size: 8.5pt;
-        }
-        .q-sig-line { width: 160pt; border-bottom: 1px solid #000000; height: 24pt; margin-top: 16pt; }
-        .q-sig-sub { font-size: 7.5pt; color: #333333; }
+        .stamp.void { border-color: #b91c1c; color: #b91c1c; }
       `}</style>
 
       <div className="rms-print-wrapper">
-        <div className="rms-page" id="rms-quotation-print">
+        <div className="rms-page" id="rms-internet-invoice-print">
+
+          {isPaid && <div className="stamp">PAID</div>}
+          {isVoid && <div className="stamp void">VOID</div>}
 
           {/* ── LETTERHEAD ── */}
           <div className="q-letterhead">
@@ -276,118 +175,106 @@ export function QuotationPrintTemplate({ quotation, lines, logoSrc = "" }) {
 
           {/* ── TITLE ── */}
           <div className="q-title-row">
-            <span className="q-title">{isBilling ? "Billing" : "Quotation"}</span>
+            <span className="q-title">Internet Billing Statement</span>
           </div>
 
-          {/* ── META ROW ── */}
+          {/* ── META ── */}
           <div className="rms-meta-row">
             <div className="rms-left-box-wrap">
               <div>
                 <div className="left-field-label">Bill To</div>
-                <div className="left-field-value customer-val">
-                  {quotation?.clients?.full_name ?? "[Customer Name]"}
-                </div>
+                <div className="left-field-value customer-val">{client?.full_name ?? "[Subscriber]"}</div>
               </div>
               <div>
-                <div className="left-field-label">Prepared By</div>
-                <div className="left-field-value">
-                  {quotation?.employees?.full_name ?? "\u2014"}
-                </div>
+                <div className="left-field-label">Service Address</div>
+                <div className="left-field-value muted">{sub?.address || sub?.service_address || "\u2014"}</div>
               </div>
               <div>
-                <div className="left-field-label">Remarks</div>
-                <div className="left-field-value remarks-val">
-                  {quotation?.remarks || "\u2014"}
-                </div>
+                <div className="left-field-label">Contact No.</div>
+                <div className="left-field-value muted">{sub?.contact_no || "\u2014"}</div>
               </div>
             </div>
 
             <div className="rms-meta-box-wrap">
-              <div className="rms-meta-box">
-                <table className="rms-meta-table">
-                  <tbody>
-                    <tr>
-                      <td className="meta-key">Date</td>
-                      <td className="meta-val">{dateFormatted}</td>
-                    </tr>
-                    <tr>
-                      <td className="meta-key">Quote No.</td>
-                      <td className="meta-val" style={{ fontFamily: "monospace", fontSize: "9pt", fontWeight: "800" }}>
-                        {quotation?.dr ? `DR-${String(quotation.dr).padStart(6, "0")}` : "\u2014"}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="meta-key">Customer ID</td>
-                      <td className="meta-val">{quotation?.client_id ?? "\u2014"}</td>
-                    </tr>
-                    <tr>
-                      <td className="meta-key">Valid Until</td>
-                      <td className="meta-val">{validUntil}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <table className="rms-meta-table">
+                <tbody>
+                  <tr>
+                    <td className="meta-key">Invoice No.</td>
+                    <td className="meta-val" style={{ fontFamily: "monospace", fontWeight: 800 }}>{invNo}</td>
+                  </tr>
+                  <tr>
+                    <td className="meta-key">Account No.</td>
+                    <td className="meta-val" style={{ fontFamily: "monospace" }}>{accNo}</td>
+                  </tr>
+                  <tr>
+                    <td className="meta-key">Date Issued</td>
+                    <td className="meta-val">{fmtDate(invoice?.created_at)}</td>
+                  </tr>
+                  <tr>
+                    <td className="meta-key">Period</td>
+                    <td className="meta-val" style={{ fontSize: "7.5pt" }}>{periodLabel}</td>
+                  </tr>
+                  <tr>
+                    <td className="meta-key">Due Date</td>
+                    <td className="meta-val" style={{ fontWeight: 800 }}>{fmtDate(invoice?.due_date)}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
-          {/* ── LINE ITEMS TABLE ── */}
+          {/* ── CHARGES TABLE ── */}
           <table className="q-table">
             <thead>
               <tr>
-                <th style={{ width: "36pt", textAlign: "center" }}>Item No.</th>
-                <th style={{ width: "44pt" }}>Code</th>
+                <th style={{ width: "30pt", textAlign: "center" }}>No.</th>
                 <th>Description</th>
-                <th className="center" style={{ width: "26pt" }}>Qty</th>
-                <th className="center" style={{ width: "30pt" }}>U/M</th>
-                <th className="right" style={{ width: "64pt" }}>Unit Price</th>
-                <th className="right" style={{ width: "64pt" }}>Total Cost</th>
+                <th className="center" style={{ width: "30pt" }}>Qty</th>
+                <th className="right" style={{ width: "72pt" }}>Rate</th>
+                <th className="right" style={{ width: "72pt" }}>Amount</th>
               </tr>
             </thead>
             <tbody>
-              {lines.length === 0 ? (
-                [...Array(8)].map((_, i) => (
-                  <tr className="filler" key={`f-${i}`}>
-                    <td> </td><td> </td><td> </td>
-                    <td> </td><td> </td><td> </td><td> </td>
-                  </tr>
-                ))
-              ) : (
-                <>
-                  {lines.map((item, i) => (
-                    <tr key={item.id ?? i}>
-                      <td className="item-num">{String(i + 1).padStart(2, "0")}</td>
-                      <td className="item-code">
-                        {item.products?.keywords || item.products?.category || "\u2014"}
-                      </td>
-                      <td>
-                        <div className="item-name">{item.products?.name || "\u2014"}</div>
-                        {item.products?.description && (
-                          <div className="item-desc">{item.products.description}</div>
-                        )}
-                        {item.products?.warranty && (
-                          <div className="item-desc">Warranty: {item.products.warranty}</div>
-                        )}
-                      </td>
-                      <td className="center">{item.quantity || "\u2014"}</td>
-                      <td className="center" style={{ fontSize: "7.5pt", color: "#333333", fontWeight: "600" }}>
-                        {item.products?.price_um || "\u2014"}
-                      </td>
-                      <td className="right">{item.price ? fmt(item.price) : "\u2014"}</td>
-                      <td className="right" style={{ fontWeight: "700" }}>
-                        {item.price && item.quantity
-                          ? fmt(Number(item.price) * Number(item.quantity))
-                          : "\u2014"}
-                      </td>
-                    </tr>
-                  ))}
-                  {[...Array(Math.max(0, 2 - lines.length))].map((_, i) => (
-                    <tr className="filler" key={`ef-${i}`}>
-                      <td> </td><td> </td><td> </td>
-                      <td> </td><td> </td><td> </td><td> </td>
-                    </tr>
-                  ))}
-                </>
+              <tr>
+                <td className="center" style={{ color: "#999" }}>01</td>
+                <td>
+                  <div className="item-name">
+                    Internet Service {"\u2014"} {invoice?.plan_name || "Plan"}
+                    {invoice?.speed_mbps ? ` (${invoice.speed_mbps} Mbps)` : ""}
+                  </div>
+                  <div className="item-desc">Monthly subscription{qty > 1 ? ` (${qty} connections)` : ""} for {periodLabel}</div>
+                  {sub?.pppoe_username && <div className="item-desc">Username: {sub.pppoe_username}</div>}
+                </td>
+                <td className="center">{qty}</td>
+                <td className="right">{fmt(monthlyRate)}</td>
+                <td className="right" style={{ fontWeight: 700 }}>{fmt(serviceAmount)}</td>
+              </tr>
+              {otherCharges > 0 && (
+                <tr>
+                  <td className="center" style={{ color: "#999" }}>02</td>
+                  <td>
+                    <div className="item-name">Other Charges</div>
+                    {invoice?.other_charges_note && <div className="item-desc">{invoice.other_charges_note}</div>}
+                  </td>
+                  <td className="center">1</td>
+                  <td className="right">{fmt(otherCharges)}</td>
+                  <td className="right" style={{ fontWeight: 700 }}>{fmt(otherCharges)}</td>
+                </tr>
               )}
+              {discount > 0 && (
+                <tr>
+                  <td className="center" style={{ color: "#999" }}>{otherCharges > 0 ? "03" : "02"}</td>
+                  <td><div className="item-name">Discount</div></td>
+                  <td className="center">1</td>
+                  <td className="right">{"\u2212"} {fmt(discount)}</td>
+                  <td className="right" style={{ fontWeight: 700 }}>{"\u2212"} {fmt(discount)}</td>
+                </tr>
+              )}
+              {[...Array(3)].map((_, i) => (
+                <tr className="filler" key={`f-${i}`}>
+                  <td> </td><td> </td><td> </td><td> </td><td> </td>
+                </tr>
+              ))}
             </tbody>
           </table>
 
@@ -395,92 +282,74 @@ export function QuotationPrintTemplate({ quotation, lines, logoSrc = "" }) {
           <div className="q-totals-wrap">
             <table className="q-totals-table">
               <tbody>
-                <tr>
-                  <td className="label">Materials</td>
-                  <td className="right">{fmt(materialsTotal)}</td>
-                </tr>
-                {electricalMaterials > 0 && (
-                  <tr>
-                    <td className="label">Electrical Materials</td>
-                    <td className="right">+ {fmt(electricalMaterials)}</td>
-                  </tr>
-                )}
-                {laborCharge > 0 && (
-                  <tr>
-                    <td className="label">Labor Charge</td>
-                    <td className="right">+ {fmt(laborCharge)}</td>
-                  </tr>
-                )}
-                {discount > 0 && (
-                  <tr>
-                    <td className="label">Discount</td>
-                    <td className="right">&minus; {fmt(discount)}</td>
-                  </tr>
-                )}
                 <tr className="grand">
-                  <td className="label">Grand Total</td>
-                  <td className="right">{fmt(grandTotal)}</td>
+                  <td className="label">Current Charges</td>
+                  <td className="right">{fmt(currentCharges)}</td>
                 </tr>
-                {dpEntries.map(d => (
-                  <tr key={d.n}>
+                {payments.map((p, i) => (
+                  <tr key={p.id ?? i}>
                     <td className="label">
-                      Downpayment{dpEntries.length > 1 ? ` #${d.n}` : ""}
-                      {d.date && (
-                        <div style={{ fontWeight: "400", fontSize: "7pt", color: "#555555" }}>
-                          {new Date(d.date).toLocaleDateString("en-PH", {
-                            year: "numeric", month: "long", day: "numeric"
-                          })}
-                        </div>
-                      )}
+                      Payment Received
+                      <div className="sub">
+                        {fmtDate(p.payment_date)}{p.method ? ` \u00b7 ${p.method}` : ""}{p.reference_no ? ` \u00b7 ${p.reference_no}` : ""}
+                      </div>
                     </td>
-                    <td className="right">&minus; {fmt(d.amt)}</td>
+                    <td className="right">{"\u2212"} {fmt(p.amount)}</td>
                   </tr>
                 ))}
-                {downpayment > 0 && (
-                  <tr className="grand">
-                    <td className="label">Balance Due</td>
-                    <td className="right">{fmt(balance)}</td>
+                <tr>
+                  <td className="label">Balance of this Invoice</td>
+                  <td className="right">{fmt(invoiceBalance)}</td>
+                </tr>
+                {previousBalance > 0 && (
+                  <tr>
+                    <td className="label">
+                      Previous Unpaid Balance
+                      <div className="sub">Earlier invoices not yet settled</div>
+                    </td>
+                    <td className="right">+ {fmt(previousBalance)}</td>
                   </tr>
                 )}
+                <tr className="due">
+                  <td className="label">Total Amount Due</td>
+                  <td className="right">{fmt(totalDue)}</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
-          {/* ── PAYMENT BANKS ── */}
+          {/* ── PAYMENT INSTRUCTIONS ── */}
           <div className="q-validity-section">
-            <strong>Bank Payment:</strong> Payment should be made by crossed cheque payable to <strong>"RMS Information Technology Solutions"</strong><br />
-            Our bank account details:<br />
-            <div style={{ marginTop: '6px', paddingLeft: '12px' }}>
+            <strong>How to Pay:</strong> Payment may be made in cash at our office or by deposit / transfer to the accounts below. Please send your proof of payment and account number to rmsitsolutions08@gmail.com.<br />
+            <div style={{ marginTop: "6px", paddingLeft: "12px" }}>
               <strong>Account Name:</strong> RMS Information Technology Solutions<br />
               <strong>Bank:</strong> Banco de Oro (BDO)<br />
               <strong>Acct. No:</strong> 0106-8010-5492
             </div>
-            <div style={{ marginTop: '6px', paddingLeft: '12px' }}>
+            <div style={{ marginTop: "6px", paddingLeft: "12px" }}>
               <strong>Account Name:</strong> RMS Information Technology Solutions<br />
               <strong>Bank:</strong> Rizal Commercial Banking Corporation (RCBC)<br />
               <strong>Acct. No:</strong> 7591-13443-7
             </div>
           </div>
 
-          {/* ── VALIDITY / TERMS ── */}
           <div className="q-validity-section">
-            <strong>Validity of Offer:</strong> Within seven (7) days from the date hereon.<br />
-            <strong>Terms of Payment:</strong> 50% downpayment upon issuance of Purchase Order; 50% upon complete delivery and acceptance.
+            <strong>Due Date:</strong> {fmtDate(invoice?.due_date)}. Kindly settle on or before the due date to avoid service interruption.
+            {invoice?.remarks && (<><br /><strong>Remarks:</strong> {invoice.remarks}</>)}
           </div>
 
           {/* ── SIGNATORY ── */}
           <div className="q-signatory">
             <div>
-              <div style={{ fontSize: "8.5pt", marginBottom: "2pt" }}>Very truly yours,</div>
-              <div style={{ fontWeight: "800", fontSize: "8.5pt", marginTop: "3pt" }}>RMS Information Technology Solutions</div>
+              <div style={{ fontSize: "8.5pt", marginBottom: "2pt" }}>Prepared by:</div>
+              <div className="q-sig-line"></div>
+              <div style={{ fontWeight: 800, fontSize: "8.5pt", marginTop: "3pt" }}>RMS Information Technology Solutions</div>
             </div>
-            <div style={{ textAlign: "left" }}>
-              <div style={{ fontSize: "8.5pt", marginBottom: "2pt" }}>
-                {isBilling ? "Payment Received by:" : "Customer's Conforme:"}
-              </div>
+            <div>
+              <div style={{ fontSize: "8.5pt", marginBottom: "2pt" }}>Payment Received by:</div>
               <div className="q-sig-line" style={{ marginLeft: "auto" }}></div>
-              {isBilling ? "Authorized Signature" : "Customer's Signature"}
-              <div className="q-sig-sub" style={{ marginTop: "5pt" }}>Date Signed:</div>
+              Authorized Signature
+              <div className="q-sig-sub" style={{ marginTop: "5pt" }}>Date:</div>
             </div>
           </div>
 
