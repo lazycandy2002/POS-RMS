@@ -74,7 +74,7 @@ function SearchSelect({ options, value, onChange, placeholder, error }) {
   )
 }
 
-const STATUSES = ["Open", "In Progress", "Completed", "Cancelled", "On Hold"]
+const STATUSES = ["Open", "In Progress", "Delivered", "Completed", "Cancelled", "On Hold"]
 const TYPES = ["Installation", "Repair", "Maintenance", "Inspection"]
 const PAGE_SIZE = 10
 
@@ -546,6 +546,7 @@ export default function InstallationAndRepairs() {
   const statusStyle = (s) => ({
     "Open": { bg: "#dbeafe", color: "#1d4ed8" },
     "In Progress": { bg: "#fef9c3", color: "#854d0e" },
+    "Delivered": { bg: "#ccfbf1", color: "#0f766e" },
     "Completed": { bg: "#dcfce7", color: "#15803d" },
     "Cancelled": { bg: "#f3f4f6", color: "#6b7280" },
     "On Hold": { bg: "#fce7f3", color: "#9d174d" },

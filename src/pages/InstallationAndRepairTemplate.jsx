@@ -45,7 +45,27 @@ export function InstallationAndRepairTemplate({ record, lines }) {
     "Completed": { bg: "#dcfce7", color: "#15803d" },
     "Cancelled": { bg: "#f3f4f6", color: "#6b7280" },
     "On Hold": { bg: "#fce7f3", color: "#9d174d" },
+    "Delivered": { bg: "#ccfbf1", color: "#0f766e" },
   }[record?.status] ?? { bg: "#f3f4f6", color: "#374151" }
+
+
+  const isAckStatus = record?.status === "Delivered" || record?.status === "Completed"
+  const isBilling = record?.status === "In Progress"
+
+  const docTitle =
+    isAckStatus ? "Acknowledgement Receipt" :
+      isBilling ? "Billing" :
+        "Service Work Order"
+
+  const docSubtitle =
+    isAckStatus ? "Installation & Repair — Delivery Acknowledgement" :
+      isBilling ? "Installation & Repair — Billing Statement" :
+        "Installation & Repair — Field Service Ticket"
+
+  const extraSigLabel =
+    isAckStatus ? "Payment Received By:" :
+      isBilling ? "Received in Good Condition By:" :
+        null
 
   return (
     <>
@@ -325,11 +345,9 @@ export function InstallationAndRepairTemplate({ record, lines }) {
 
           {/* ── TITLE ── */}
           <div className="ir-title-row">
-            <span className="ir-title">Service Work Order</span>
+            <span className="ir-title">{docTitle}</span>
           </div>
-          <div className="ir-subtitle">
-            Installation &amp; Repair — Field Service Ticket
-          </div>
+          <div className="ir-subtitle">{docSubtitle}</div>
 
           {/* ── TYPE BADGE ROW ── */}
           <div className="ir-ticket-row">
@@ -546,10 +564,10 @@ export function InstallationAndRepairTemplate({ record, lines }) {
 
           {/* ── SIGNATORY ── */}
           <div style={{ marginTop: "18pt", fontSize: "8.5pt" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: "5pt" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "5pt" }}>
 
               {/* LEFT — Prepared by + Technician */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "5pt", flex: 1 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "5pt", flex: 1, alignSelf: "flex-start" }}>
                 <div>
                   <div style={{ fontSize: "8.5pt", marginBottom: "1pt" }}>Prepared by:</div>
                   <div className="ir-sig-line"></div>
@@ -562,12 +580,16 @@ export function InstallationAndRepairTemplate({ record, lines }) {
                 </div>
               </div>
 
-              {/* RIGHT — Received by */}
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: "8.5pt", marginBottom: "1pt" }}>Received by:</div>
-                <div className="ir-sig-line"></div>
-                <div className="ir-sig-sub">Printed Name &amp; Signature</div>
-                <div className="ir-sig-sub" style={{ marginTop: "4pt" }}>Date Received:</div>
+              {/* RIGHT — Payment Received By / Received in Good Condition By */}
+              <div style={{ flex: 1, alignSelf: "flex-start" }}>
+                {extraSigLabel && (
+                  <div>
+                    <div style={{ fontSize: "8.5pt", marginBottom: "1pt" }}>{extraSigLabel}</div>
+                    <div className="ir-sig-line"></div>
+                    <div className="ir-sig-sub">Printed Name &amp; Signature</div>
+                    <div className="ir-sig-sub" style={{ marginTop: "4pt" }}>Date Received:</div>
+                  </div>
+                )}
               </div>
 
             </div>
