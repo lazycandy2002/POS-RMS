@@ -7,6 +7,10 @@ const STATUSES = ["Draft", "Ordered", "Received", "Cancelled"]
 const STATUS_ORDER = { Draft: 0, Ordered: 1, Received: 2, Cancelled: 3 }
 const PAGE_SIZE = 30
 
+
+const PREPARED_BY = ["Rose Suizo", "Jomar Dadua", "Jared Gamutin"]
+
+
 const emptyForm = {
   supplier_id: "", supplier_name: "", supplier_address: "", supplier_contact: "",
   agent_id: "", status: "Draft",

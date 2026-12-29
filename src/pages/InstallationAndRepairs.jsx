@@ -7,6 +7,9 @@ import { supabase } from "../supabaseClient"
 import { InstallationAndRepairTemplate } from "../pages/InstallationAndRepairTemplate"
 import { ProductRecordTemplate } from "../pages/ProductRecordTemplate"
 
+
+const PREPARED_BY = ["Rose Suizo", "Jomar Dadua", "Jared Gamutin"]
+
 // ─── SEARCHABLE DROPDOWN ──────────────────────────────────────────────────────
 function SearchSelect({ options, value, onChange, placeholder, error }) {
   const [query, setQuery] = useState("")
@@ -560,6 +563,13 @@ export default function InstallationAndRepairs() {
   }[t] || { bg: "#f3f4f6", color: "#374151" })
 
   const employeeOptions = employees.map(e => ({ value: e.id, label: e.full_name }))
+  const allowedNames = PREPARED_BY.map(n => n.toLowerCase())
+  const preparerOptions = employees
+    .filter(e =>
+      allowedNames.includes(e.full_name?.trim().toLowerCase()) ||
+      String(e.id) === String(form.prepared_by) // keeps the saved name visible on old tickets
+    )
+    .map(e => ({ value: e.id, label: e.full_name }))
   const productOptions = products.map(p => {
     const activePrice = getProductPrice(p)
     return {
@@ -927,7 +937,7 @@ export default function InstallationAndRepairs() {
               </div>
               <div className="form-group">
                 <label>Prepared By *</label>
-                <SearchSelect options={employeeOptions} value={form.prepared_by}
+                <SearchSelect options={preparerOptions} value={form.prepared_by}
                   onChange={val => setForm(f => ({ ...f, prepared_by: val }))}
                   placeholder="Find employee..." error={errors.prepared_by} />
                 {errors.prepared_by && <div className="error-msg">{errors.prepared_by}</div>}

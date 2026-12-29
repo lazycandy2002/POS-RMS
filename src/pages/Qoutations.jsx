@@ -7,6 +7,7 @@ import { QoutationProductRecordTemplate } from "./QoutationProductRecordTemplate
 const STATUSES = ["Pending", "Approved", "Rejected", "Delivered", "Paid", "Cancelled"]
 const STATUS_ORDER = { Pending: 0, Approved: 1, Delivered: 2, Paid: 3, Rejected: 4, Cancelled: 5 }
 const PAGE_SIZE = 30
+const PREPARED_BY = ["Rose Suizo", "Jomar Dadua", "Jared Gamutin"]
 
 const emptyForm = {
   client_id: "", agent_id: "", remarks: "", status: "Pending",
@@ -505,7 +506,13 @@ export default function Quotations() {
           : "🏢 Private")
       : ""
   }))
-  const agentOptions = employees.map(e => ({ value: e.id, label: e.full_name }))
+  const allowedNames = PREPARED_BY.map(n => n.toLowerCase())
+  const agentOptions = employees
+    .filter(e =>
+      allowedNames.includes(e.full_name?.trim().toLowerCase()) ||
+      String(e.id) === String(form.agent_id) // keeps the saved name visible on old quotations
+    )
+    .map(e => ({ value: e.id, label: e.full_name }))
   const productOptions = products.map(p => {
     const activePrice = getProductPrice(p, form.client_id)
     return {
